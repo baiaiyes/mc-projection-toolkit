@@ -1,0 +1,18 @@
+{
+  "name": "lm-projection",
+  "version": "0.1.0",
+  "description": "Offline converter and Bedrock add-on for layer-controlled semi-transparent structure projections",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "proj": "./bin/proj.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "fixtures": "node tools/make-fixtures.mjs",
+    "large-fixture": "node tools/make-large-fixture.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

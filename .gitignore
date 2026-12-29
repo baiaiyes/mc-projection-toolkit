@@ -1,0 +1,14 @@
+node_modules/
+build/
+dist/
+__pycache__/
+.pytest_cache/
+*.brpak
+*.exe
+*.mcpack
+*.mcaddon
+*.mcworld
+*.png
+*.log
+.env
+*.pyc
