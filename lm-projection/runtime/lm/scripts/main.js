@@ -1,3 +1,7 @@
+import {targetAt} from "./site.js";
+import {installPrinter} from "./printer.js";
+import {resourceLabel} from "./resources.js";
+import { selectBox } from "./selection.js";
 import {
   world, system, CommandPermissionLevel, CustomCommandParamType
 } from "@minecraft/server";
@@ -6,7 +10,7 @@ import { CATALOG } from "./generated_catalog.js";
 import {
   AXES, COLORS, FUTURE_MODES, MIRRORS, MODES, OPACITIES, ROTATIONS,
   clamp, effectiveOrientation, getOrientation, isNearPlayers, layerCount, normalizeOpacity, normalizeRotation,
-  placementGeometry, planProjection, centerPreservingTransform, canManageProjection, transformCellOffset
+  moveCore, placementGeometry, planProjection, centerPreservingTransform, canManageProjection, transformCellOffset
 } from "./pure.js";
 import { loadState, saveState } from "./store.js";
 import { installProjectionUi } from "./ui.js";
@@ -27,6 +31,7 @@ const runtimeIssues = new Map();
 const orphanCleanup = [];
 // Render provisional moves in live state, but keep their original values on disk.
 const movePreviews = new Map();
+const printer=installPrinter({world,system,catalog:CATALOG,get:id=>state?.projections[id],preview:id=>movePreviews.has(id),log});
 
 function log(message) {
   try { console.warn(`[LM Projection] ${message}`); } catch { /* logging must never break the tick */ }
@@ -241,10 +246,19 @@ function rotationY(entity) {
   } catch { return NaN; }
 }
 
+// A tiny AABB can still occupy a placement cell. Keep the physical ghost
+// outside the entire build, in the same X/Z chunk. Only the RP root moves
+// back to the logical origin. HUD picking and saved anchors stay unchanged.
+function parkingY(placement, dim) {
+  const floor = dim.heightRange.min;
+  const below = placement.min[1] - 10;
+  return below >= floor ? below : placement.max[1] + 10;
+}
+
 function actorDestination(plan, target) {
   const origin = plan.placement.entityLocation;
   const offset = target && Array.isArray(target.offset) ? target.offset : [0, 0, 0];
-  return { x: origin.x + offset[0], y: origin.y + offset[1], z: origin.z + offset[2] };
+  return { x: origin.x + offset[0], y: origin.y + offset[1] - target.lift, z: origin.z + offset[2] };
 }
 
 /** Express the player ray in an unrotated actor's canonical local frame. */
@@ -262,6 +276,20 @@ function localRayForActor(head, direction, center, rotation) {
 }
 
 const projectedCellCaches = new Map();
+const sectionPlans=new Map(),viewerKeys=new Map();
+function sparseCell(s,x,y,z){
+  if(x<0||y<0||z<0||x>=s.size[0]||y>=s.size[1]||z>=s.size[2])return;
+  const key=(x*s.size[1]+y)*s.size[2]+z,a=s.pickCells;
+  let l=0,h=a.length-1;
+  while(l<=h){const m=(l+h)>>>1;if(a[m][0]===key)return a[m][1];if(a[m][0]<key)l=m+1;else h=m-1;}
+}
+function sectionLift(y,dim){
+  // Tall structures may occupy the entire dimension. Park each slice 40
+  // cells away vertically, without leaving its X/Z chunk or world limits.
+  const {min,max}=dim.heightRange;
+  if(y<min||y>=max)return null;
+  return y-40>=min?40:-40;
+}
 function rayBox(origin, direction, min, max, maxT) {
   let tmin = 0, tmax = maxT;
   for (const axis of ["x", "y", "z"]) {
@@ -288,6 +316,14 @@ function pickProjectedBlock(player, maxDistance = 16) {
   if (!player || !player.isValid) return null;
   let head, direction, dimId;
   try { head = player.getHeadLocation(); direction = player.getViewDirection(); dimId = player.dimension.id; } catch { return null; }
+  // A real solid surface closer than the ghost occludes it. Allow flush faces.
+  try {
+    const h=player.getBlockFromViewDirection({maxDistance,includeLiquidBlocks:false,includePassableBlocks:false});
+    if(h?.block && h.faceLocation){
+      const a=h.block.location,f=h.faceLocation;
+      maxDistance=Math.min(maxDistance,Math.hypot(a.x+f.x-head.x,a.y+f.y-head.y,a.z+f.z-head.z)+0.002);
+    }
+  } catch {}
   const snapshot = [{ dimension: dimId, location: player.location }];
   let best = null;
   for (const p of Object.values(state.projections)) {
@@ -295,51 +331,19 @@ function pickProjectedBlock(player, maxDistance = 16) {
     const struct = CATALOG.structures[p.structure];
     if (!struct || !Array.isArray(struct.pickGeos)) continue;
     let plan;
-    try { plan = planProjection(p, struct, { maxActorsPerProjection: CONFIG.runtime.maxActorsPerProjection }); } catch { continue; }
+    try { plan = struct.sections ? sectionPlans.get(p.id) : planProjection(p, struct, { maxActorsPerProjection: CONFIG.runtime.maxActorsPerProjection }); } catch { continue; }
     if (!plan || !plan.placement || !isNearPlayers(plan.placement, p, snapshot, p.dimension, CONFIG.runtime.maxActivationRadius)) continue;
     const base = plan.placement.entityLocation;
-    const rigidRotation = plan.runtimeRotation || 0;
+
     const geometryYaw = ((plan.yaw || 0) % 360 + 360) % 360;
-    // If the eye is inside any solid LOD cuboid, every horizontal direction
-    // eventually enters another neighbouring cuboid from the interior. That is
-    // not an external surface target; suppress the HUD for this projection
-    // until the player leaves the solid volume.
-    let eyeInsideSolid = false;
     for (const actor of plan.actors) {
-      const li = actor.geo - (struct.geometryBase || 0);
-      const cubes = struct.pickGeos && struct.pickGeos[li];
-      if (!cubes) continue;
-      const off = actor.offset || [0, 0, 0];
-      const ax = base.x + off[0], ay = base.y + off[1], az = base.z + off[2];
-      const localRay = localRayForActor(head, direction, { x: ax, y: ay, z: az }, geometryYaw);
-      const rh = localRay.origin, rd = localRay.direction;
-      const bound = struct.pickBounds?.[li];
-      // Geometry Z points in the opposite direction to world Z. The fine
-      // test below treats faces as outside the solid, including outer faces.
-      if (bound && (rh.x <= ax + bound[0] / 16 || rh.x >= ax + bound[3] / 16 ||
-                    rh.y <= ay + bound[1] / 16 || rh.y >= ay + bound[4] / 16 ||
-                    rh.z <= az - bound[5] / 16 || rh.z >= az - bound[2] / 16)) continue;
-      for (const c of cubes) {
-        const minX = ax + c[0] / 16, maxX = ax + (c[0] + c[3]) / 16;
-        const minY = ay + c[1] / 16, maxY = ay + (c[1] + c[4]) / 16;
-        const minZ = az - (c[2] + c[5]) / 16, maxZ = az - c[2] / 16;
-        if (rh.x > minX && rh.x < maxX && rh.y > minY && rh.y < maxY && rh.z > minZ && rh.z < maxZ) {
-          eyeInsideSolid = true; break;
-        }
-      }
-      if (eyeInsideSolid) break;
-    }
-    if (eyeInsideSolid) continue;
-    for (const actor of plan.actors) {
+      if(actor.far || actor.role==="border")continue;
       const li = actor.geo - (struct.geometryBase || 0);
       const bound = struct.pickBounds && struct.pickBounds[li];
       const cubes = struct.pickGeos[li];
       if (!bound || !cubes) continue;
       const off = actor.offset || [0, 0, 0];
-      // Single-material LOD models can be large sparse silhouettes. A small
-      // angular tolerance keeps edge aiming usable, but it remains strictly
-      // directional: looking away from the model hides the HUD immediately.
-      const tolerance = struct.tileDominantNames && struct.tileDominantNames.length === 1 ? 0.5 : 0;
+      const tolerance = 0;
       const ax = base.x + off[0], ay = base.y + off[1], az = base.z + off[2];
       const localRay = localRayForActor(head, direction, { x: ax, y: ay, z: az }, geometryYaw);
       const rh = localRay.origin, rd = localRay.direction;
@@ -350,41 +354,46 @@ function pickProjectedBlock(player, maxDistance = 16) {
       for (const c of cubes) {
         const min = { x: ax + c[0] / 16 - tolerance, y: ay + c[1] / 16 - tolerance, z: az - (c[2] + c[5]) / 16 - tolerance };
         const max = { x: ax + (c[0] + c[3]) / 16 + tolerance, y: ay + (c[1] + c[4]) / 16 + tolerance, z: az - c[2] / 16 + tolerance };
-        const t = rayBox(rh, rd, min, max, best ? best.t : maxDistance);
+        let t = rayBox(rh, rd, min, max, best ? best.t : maxDistance);
+        // A merged surface can contain the eye. Find the next internal grid boundary.
+        if(t===0&&(c[3]>16||c[4]>16||c[5]>16)){
+          let next=Infinity;
+          for(const k of ['x','y','z']){
+            if(Math.abs(rd[k])<1e-7)continue;
+            const u=rh[k]-min[k],v=rd[k]>0?Math.floor(u+1e-6)+1:Math.ceil(u-1e-6)-1;
+            const distance=(v-u)/rd[k];
+            if(distance>1e-5)next=Math.min(next,distance);
+          }
+          if(next<maxDistance&&['x','y','z'].every(k=>{const q=rh[k]+rd[k]*(next+1e-5);return q>=min[k]&&q<max[k]}))t=next;
+        }
         // A ray starting inside a translucent cuboid intersects it at t=0 in
         // every direction. That is not a crosshair target; ignore internal
         // starts and require entering a surface from outside (positive distance).
-        if (t !== null && t > 0.05 && (!best || t < best.t)) best = { t, tileIndex: c[6], struct, base, projectionId: p.id, runtimeRotation: rigidRotation };
+        if (t !== null && t > 1e-5 && c[6]>=0 && (!best || t < best.t)) {
+          // Enter the hit box by a fraction of a pixel. Convert the hit in the
+          // actor's local frame back to its original (unrotated) cell.
+          const q=struct.actorOffsets?.[li]||[0,0,0],inside=t+1e-5;
+          const cell=[Math.floor(rh.x+rd.x*inside-ax+q[0]+0.5),Math.floor(rh.y+rd.y*inside-ay+q[1]),Math.floor(rh.z+rd.z*inside-az+q[2]+0.5)];
+          best = {t,tileIndex:c[6],struct,projectionId:p.id,cell};
+        }
       }
     }
   }
   if (!best) return null;
-  const hit = { x: head.x + direction.x * best.t, y: head.y + direction.y * best.t, z: head.z + direction.z * best.t };
-  let sourceId = null;
+  let sourceId = null,woodAxis=null,hint=null,site=null;
   if (best.tileIndex >= 0) {
     let cached = projectedCellCaches.get(best.struct.name);
-    if (!cached) {
+    if (!cached && !best.struct.sections) {
       cached = new Map();
       for (const c of best.struct.pickCells || []) cached.set(`${c[0]},${c[1]},${c[2]}`, c[3]);
       projectedCellCaches.set(best.struct.name, cached);
     }
-    const base = best.base;
-    let canonicalHit = hit;
-    if (best.runtimeRotation) {
-      const [cx, , cz] = transformCellOffset(hit.x - base.x, 0, hit.z - base.z, "none", (360 - best.runtimeRotation) % 360);
-      canonicalHit = { x: base.x + cx, y: hit.y, z: base.z + cz };
-    }
-    const bx = Math.floor(canonicalHit.x - base.x), by = Math.floor(canonicalHit.y - base.y), bz = Math.floor(canonicalHit.z - base.z);
-    // Greedy boxes can land on a cell boundary/rounded edge; probe a small
-    // neighbourhood and require the palette entry to belong to the hit tile.
-    outer: for (let r = 0; r <= 1; r++) for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) for (let dz = -r; dz <= r; dz++) {
-      if (Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz)) !== r) continue;
-      const pi = cached.get(`${bx + dx},${by + dy},${bz + dz}`);
-      if (pi !== undefined && best.struct.paletteTileIndexes[pi] === best.tileIndex) { sourceId = best.struct.paletteNames[pi]; break outer; }
-    }
-    if (!sourceId) sourceId = best.struct.tileDominantNames?.[best.tileIndex] || null;
+    const [bx,by,bz]=best.cell;
+    const pi=best.struct.sections ? sparseCell(best.struct,bx,by,bz) : cached.get(best.cell.join(","));
+    if(pi===undefined||best.struct.paletteTileIndexes[pi]!==best.tileIndex)return null;
+    sourceId=best.struct.paletteNames[pi];const projection=state.projections[best.projectionId];if(!projection)return null;site=targetAt(projection,best.struct,best.cell,pi);const info=best.struct.hints?.[pi];if(info&&projection)hint=rotateHint(info,projection);woodAxis=best.struct.woodAxes?.[pi];if(woodAxis&&woodAxis!=="y"&&state.projections[best.projectionId]?.rotation%180)woodAxis=woodAxis==="x"?"z":"x";
   }
-  return { projectionId: best.projectionId, tileIndex: best.tileIndex, sourceId, distance: best.t };
+  return { ...site,projectionId: best.projectionId, tileIndex: best.tileIndex, sourceId, woodAxis, hint, cell:best.cell, distance: best.t };
 }
 
 /**
@@ -398,6 +407,7 @@ function reconcileProjection(id, budget) {
   const struct = CATALOG.structures[p.structure];
   let dim;
   try { dim = world.getDimension(p.dimension); } catch { return { complete: true, ops: 0, issue: "BAD_DIMENSION" }; }
+  if(struct?.sections)budget=Math.min(budget,6);
   let actual = [];
   try { actual = dim.getEntities({ type: ENTITY_ID, tags: [`lm_p_${id}`] }).filter((e) => e && e.typeId === ENTITY_ID); } catch { return { complete: false, ops: 0, issue: "ENTITY_QUERY_FAILED" }; }
   let desired = new Map();
@@ -409,9 +419,23 @@ function reconcileProjection(id, budget) {
       const placement = placementGeometry(p, struct);
       near = !p.hidden && (CONFIG.runtime.alwaysActive === true || isNearPlayers(placement, p, playerSnapshots(), p.dimension, CONFIG.runtime.maxActivationRadius));
       if (near) {
-        plan = planProjection(p, struct, { maxActorsPerProjection: Math.max(1, sharedActorCap) });
+        const key=viewerKeys.get(id);
+        const prior=sectionPlans.get(id);
+        if(struct.sections && prior && prior.source===p && prior.key===key && prior.cap===sharedActorCap)plan=prior;
+        else {
+          plan = planProjection(p, struct, { maxActorsPerProjection: Math.max(1, sharedActorCap), players:struct.sections?playerSnapshots():undefined });
+          if(struct.sections) sectionPlans.set(id,Object.assign(plan,{source:p,key,cap:sharedActorCap}));
+        }
         if (plan.error) issue = plan.error;
-        else for (const a of plan.actors) desired.set(a.geo, { ...a, yaw: plan.yaw });
+        else {
+          const parked = parkingY(plan.placement, dim);
+          for (const a of plan.actors) {
+            const ay=plan.placement.entityLocation.y+(a.offset?.[1]??0);
+            const lift=struct.sections&&plan.placement.size[1]>64?sectionLift(ay,dim):ay-parked;
+            if(lift===null)continue;
+            desired.set(a.geo, { ...a, yaw: plan.yaw, lift });
+          }
+        }
       }
     } catch (err) {
       issue = `PLAN_ERROR:${err && err.message ? err.message : String(err)}`;
@@ -426,7 +450,11 @@ function reconcileProjection(id, budget) {
   // Remove stale actors and duplicate physical entities first.
   for (const entity of actual) {
     const geo = actorGeo(entity);
-    if (!desired.has(geo) || matched.has(geo)) {
+    // Recreate legacy ghosts and any actor switching sides at the world
+    // floor. Never send a new lift paired with an old physical position.
+    let lift;
+    try { lift = entity.getProperty("lm:lift"); } catch { /* stale actor */ }
+    if (!desired.has(geo) || matched.has(geo) || lift !== desired.get(geo).lift) {
       if (ops >= budget) { complete = false; break; }
       try { entity.remove(); removedIds.add(entity.id); ops++; } catch { complete = false; }
     } else matched.add(geo);
@@ -489,11 +517,15 @@ function reconcileProjection(id, budget) {
       if (ops >= budget) { complete = false; break; }
       let stage = "spawn";
       try {
-        const e = dim.spawnEntity(ENTITY_ID, actorDestination(plan, target));
+        const dest=actorDestination(plan,target);
+        if(struct.sections && typeof dim.isChunkLoaded==="function"&&!dim.isChunkLoaded(dest)){deferredSections++;continue;}
+        const e = dim.spawnEntity(ENTITY_ID, dest);
         stage = "addTags";
         e.addTag("lm_actor");
         e.addTag(`lm_p_${id}`);
         e.addTag(`lm_g_${geo}`);
+        stage = "setLift";
+        e.setProperty("lm:lift", target.lift);
         stage = "setGeo";
         e.setProperty("lm:geo", geo);
         stage = "setTex";
@@ -515,7 +547,7 @@ function reconcileProjection(id, budget) {
         break;
       }
     }
-    if (deferredSections > 0) {
+    if (deferredSections > 0 && !struct?.sections) {
       complete = false;
       issue = `SECTION_DEFERRED: ${deferredSections} section(s) outside loaded/ticking chunks; nearby sections still rendered and retried in background`;
     }
@@ -541,6 +573,11 @@ function tickWork() {
     try {
       near = !p.hidden && (CONFIG.runtime.alwaysActive === true || isNearPlayers(placementGeometry(p, struct), p, players, p.dimension, CONFIG.runtime.maxActivationRadius));
     } catch { near = false; }
+    if(struct.sections && (!near || passes%4===0 || !viewerKeys.has(p.id))){
+      const key=near?players.filter(pl=>pl.dimension===p.dimension).map(pl=>[pl.id,Math.floor(pl.location.x/4),Math.floor(pl.location.y/4),Math.floor(pl.location.z/4)].join(",")).sort().join("|"):"";
+      if(viewerKeys.get(p.id)!==key){viewerKeys.set(p.id,key);dirty.add(p.id);}
+      if(!near)sectionPlans.delete(p.id);
+    }
     if (near !== Boolean(nearCache.get(p.id))) {
       nearCache.set(p.id, near);
       dirty.add(p.id);
@@ -602,6 +639,7 @@ function commit(draft, actor, message, dirtyId, quiet = false, persist = true, c
     // Reconcile this one projection immediately; only large leftovers continue
     // through the normal per-tick queue.
     try {
+      if(CATALOG.structures[state.projections[dirtyId]?.structure]?.sections){sectionPlans.delete(dirtyId);return true;}
       const result = reconcileProjection(dirtyId, Math.max(CONFIG.runtime.actorOpsPerTick, 8192));
       if (result.complete) dirty.delete(dirtyId);
       else dirty.add(dirtyId);
@@ -622,7 +660,7 @@ function getManagedProjection(actor, id) {
 
 function boundsText(p, struct) {
   const place = placementGeometry(p, struct);
-  return `bounds [${place.min.join(", ")}]..[${place.max.join(", ")}], size ${place.size.join("x")}`;
+  return `core=${place.max[0]},${place.max[1]},${place.min[2]} bounds [${place.min.join(", ")}]..[${place.max.join(", ")}], size ${place.size.join("x")}`;
 }
 
 function projectionSummary(p) {
@@ -672,12 +710,40 @@ function execute(actor, action, args, options = {}) {
   action = String(action || "").toLowerCase();
   args = args || [];
 
+  if (["pos1","pos2","frame","clearbox","export","progress","cancel"].includes(action)) {
+    if (!isAdmin(actor)) throw Error("FORBIDDEN: 需要 lm:admin 标签或服务器控制台权限。");
+    return selectBox(actor,action,args,message=>reply(actor,message));
+  }
   if (action === "help") {
+    if (isAdmin(actor)) reply(actor,"选区：/lm:pos1 [x y z]、/lm:pos2 [x y z]、/lm:frame、/lm:export 名称、/lm:progress、/lm:cancel、/lm:clearbox");
     reply(actor, "Commands: /lm:structures, /lm:list [all], /lm:place <structure> <x> <y> <z> [rot] [mirror] [axis], /lm:info|delete|show|hide <id>, /lm:move <id> <x> <y> <z>, /lm:rotate <id> <deg>, /lm:mirror <id> <none|x|z>, /lm:anchor <id> <ax> <ay> <az>, /lm:mode <id> <full|layer|progressive|range>, /lm:layer <id> <next|prev|set> [n], /lm:range <id> <lo> <hi>, /lm:axis <id> <x|y|z>, /lm:style <id> <key> <value>, /lm:opacity <id> <25|40|60|80>, /lm:currentopacity|builtopacity|futureopacity <id> <25|40|60|80>, /lm:distance <id> <blocks>, /lm:maxblocks <id> <count>. In /lm:style quote numeric values, or use the numeric opacity commands. Fallback: /scriptevent lm:cmd <action> ...");
     return;
   }
   if (action === "whoami") {
     reply(actor, `playerId=${actor.id} admin=${isAdmin(actor)}. Admin bootstrap: an operator runs /tag @s add ${CONFIG.adminTags[0] || "lm:admin"}; add the printed id to config.json adminIds and run proj build.`);
+    return;
+  }
+  if(action==="printer" && actor.isConsole){reply(actor,printer.command(args));return}
+  if(action==="version"){
+    reply(actor,"LM 1.0.29 | "+(CATALOG.hot.mode==="standard"?"standard":"client")+" | r"+CATALOG.revision+" / "+CATALOG.hot.id+" | "+Object.keys(CATALOG.structures).length+" structures");return;
+  }
+  if(action==="resources" && actor.isConsole){
+    for(const s of Object.values(CATALOG.structures)) log("RESOURCE "+s.name+" "+(resourceLabel(CATALOG,s,s.name).rawtext[1].translate||"NONE"));
+    return;
+  }
+  if(action==="probe" && actor.isConsole){
+    const p=state.projections[String(args[0])];if(!p)throw Error("NOT_FOUND");
+    const struct=CATALOG.structures[p.structure],dim=world.getDimension(p.dimension);
+    const sample=planProjection({...p,mode:"full"},struct,{maxActorsPerProjection:32,players:[{dimension:p.dimension,location:{x:p.x,y:p.y,z:p.z}}]}).actors.find(a=>a.role!=="border");
+    if(!sample)throw Error("NO_NEARBY_GEOMETRY");
+    const e=dim.spawnEntity(ENTITY_ID,{x:p.x+0.5,y:p.y,z:p.z+0.5});
+    try{
+      e.setProperty("lm:geo",sample.geo);e.setProperty("lm:tex",sample.tex);
+      system.run(()=>{try{
+        const g=e.getProperty("lm:geo"),t=e.getProperty("lm:tex");
+        log("PROBE "+p.structure+" geo="+g+" tex="+t+" "+(g===sample.geo&&t===sample.tex?"PASS":"FAIL"));
+      }finally{try{e.remove();}catch{}}});
+    }catch(err){e.remove();throw err;}
     return;
   }
   if (action === "structures") {
@@ -726,7 +792,7 @@ function execute(actor, action, args, options = {}) {
       // client/server spike; the user can explicitly switch to FULL afterward.
       x, y, z, anchor: [0, 0, 0], rotation, mirror, axis,
       mode: struct.defaultMode || (struct.geometryProfile === "minimal" ? "layer" : "full"), current: 0, range: [0, 0],
-      hidden: false, distance: clamp(CONFIG.defaults.distance, 4, 128),
+      hidden: false, distance: struct.sections?64:clamp(CONFIG.defaults.distance, 4, 128),
       maxBlocks: Math.max(1, Math.min(CONFIG.defaults.maxBlocks, Math.max(1, struct.blockCount))),
       border: CONFIG.defaults.border !== false, style: defaultStyle(), createdAt: Date.now(), updatedAt: Date.now()
     };
@@ -805,7 +871,7 @@ function execute(actor, action, args, options = {}) {
     delete draft.projections[id];
     if (!commit(draft, actor, `Deleted ${id}.`, null, quiet)) return false;
     dirty.delete(id);
-    nearCache.delete(id);
+    nearCache.delete(id);sectionPlans.delete(id);viewerKeys.delete(id);
     orphanCleanup.push({ dimension: p.dimension, id });
     return true;
   }
@@ -816,7 +882,12 @@ function execute(actor, action, args, options = {}) {
   const struct = CATALOG.structures[dp.structure];
   if (!struct) throw new Error(`MISSING_STRUCTURE: ${dp.structure} is not in the current pack; it is not rendered`);
   let success = "";
-  if (action === "move") {
+  if(action==="core"||action==="nudge"){
+    if(action==="core"&&args.length===1){reply(actor,boundsText(dp,struct));return}
+    const next=moveCore(dp,struct,args.slice(1).map(Number),action==="nudge",world.getDimension(dp.dimension).heightRange);
+    dp.x=next.x;dp.y=next.y;dp.z=next.z;
+    success="Adjusted "+id+" "+boundsText(dp,struct);
+  } else if (action === "move") {
     if (args.length < 4) throw new Error("USAGE: move <id> <x> <y> <z>");
     const x = Number(args[1]), y = Number(args[2]), z = Number(args[3]);
     if (![x, y, z].every(Number.isInteger) || Math.abs(x) > 30000000 || Math.abs(z) > 30000000 || Math.abs(y) > 4096) throw new Error("BAD_COORDINATE: x, y, z must be valid integers");
@@ -831,10 +902,7 @@ function execute(actor, action, args, options = {}) {
     }
     const centered = centerPreservingTransform(dp, { ...dp, rotation }, struct);
     dp.x = centered.x; dp.y = centered.y; dp.z = centered.z; dp.rotation = rotation;
-    // A rigid rotation around the centre can move a long model away from a
-    // player standing near its former end. Keep rotated minimal-profile models
-    // active across the whole footprint until the player moves elsewhere.
-    if (struct.geometryProfile === "minimal" && !struct.overviewPieces) dp.distance = Math.max(dp.distance, 256);
+    // Activation already measures distance to the full world bounding box.
     tidyProjection(dp, struct, CATALOG.revision);
     success = `Rotated ${id} to ${rotation} degrees (clockwise from above); ${boundsText(dp, struct)}; layer count ${layerCount(struct, dp)}`;
   } else if (action === "mirror") {
@@ -934,6 +1002,7 @@ function execute(actor, action, args, options = {}) {
   const confirming = persist && preview && action === "move";
   const ok = commit(draft, actor, success, id, quiet, persist, confirming ? id : null);
   if (ok && confirming) movePreviews.delete(id);
+  if(ok && ["core","nudge","move","rotate","rotation","mirror","anchor"].includes(action))printer.stopProjection(id);
   return ok;
 }
 
@@ -969,7 +1038,14 @@ system.beforeEvents.startup.subscribe((initEvent) => {
       });
     };
     register("help", "Show LM Projection command help", [], [], "help");
+    for (const key of ["pos1","pos2"]) register(key,"选取对角方块，省略坐标时使用准星",[],[[I,"x"],[I,"y"],[I,"z"]],key);
+    register("frame","查看选区和边框",[],[],"frame");
+    register("progress","查看导出进度",[],[],"progress");
+    register("cancel","取消选区导出",[],[],"cancel");
+    register("clearbox","清除自己的选区",[],[],"clearbox");
+    register("export","导出选区到 BDS 日志",[[S,"name"]],[],"export");
     register("whoami", "Show your stable player id and admin status", [], [], "whoami");
+    register("version","查看投影库版本和标识",[],[],"version");
     register("structures", "List installed projection structures", [], [], "structures");
     register("list", "List your projections (admins may use: all)", [], [[S, "scope"]], "list");
     register("place", "Place a shared translucent projection", [[S, "structure"], [I, "x"], [I, "y"], [I, "z"]], [[I, "rotation"], [S, "mirror"], [S, "axis"]], "place");
@@ -1036,9 +1112,21 @@ system.runInterval(() => {
 }, CONFIG.runtime.tickInterval);
 
 try {
-  installProjectionUi({ world, system, getState: () => state, getCatalog: () => CATALOG, actorFrom, isAdmin, canManage, execute, log, pickProjectedBlock });
+  installProjectionUi({ printer, world, system, getState: () => state, getCatalog: () => CATALOG, actorFrom, isAdmin, canManage, execute, log, pickProjectedBlock });
 } catch (err) {
   log(`UI_INSTALL_FAILED: ${err && err.stack ? err.stack : err}`);
 }
 
 log(`runtime loaded: revision ${CATALOG.revision}, ${Object.keys(CATALOG.structures).length} structure(s), server API @minecraft/server`);
+
+function rotateHint([dir,axis,tag,extra],{mirror,rotation}){
+ const d=['north','east','south','west'];
+ if(extra)tag=(tag||'')+' '+rotateHint([extra,null,''],{mirror,rotation});
+ if(tag?.startsWith('刻度')){let i=parseInt(tag.slice(2));if(mirror==='x')i=-i;if(mirror==='z')i=8-i;tag=tag.replace(/^刻度[0-9]+/,'刻度'+((i+rotation/22.5+32)%16))}
+ if(mirror==='x'||mirror==='z')tag=tag?.replace(/[左右]铰/,v=>v==='左铰'?'右铰':'左铰');
+ if(mirror==='x')dir=({east:'west',west:'east'})[dir]||dir;
+ if(mirror==='z')dir=({north:'south',south:'north'})[dir]||dir;
+ if(d.includes(dir))dir=d[(d.indexOf(dir)+rotation/90)%4];
+ if(rotation%180&&axis&&axis!=='y')axis=axis==='x'?'z':'x';
+ return [({north:'朝北',south:'朝南',east:'朝东',west:'朝西',up:'朝上',down:'朝下'})[dir],({x:'东西',y:'竖直',z:'南北'})[axis],tag].filter(Boolean).join(' ');
+}

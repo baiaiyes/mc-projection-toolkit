@@ -1,4 +1,6 @@
+import {compareSite} from "./site.js";
 const BLOCK_NAMES_ZH = {
+  trapdoor:"橡木活板门",wooden_slab:"木台阶",flowing_water:"流动水",
   white_concrete: "白色混凝土",
   stone_bricks: "石砖",
   quartz_slab: "石英台阶",
@@ -191,7 +193,18 @@ export function writePosition(player, index) {
 function blockName(hit) {
   if (hit.tileIndex < 0) return "边界线框";
   const id = String(hit.sourceId || "").replace(/^[^:]+:/, "");
-  return BLOCK_NAMES_ZH[id] || id.replace(/_/g, " ").slice(0, 30) || "未知方块";
+  return ({carved_pumpkin:"雕刻南瓜",pumpkin:"南瓜",lit_pumpkin:"南瓜灯",unpowered_repeater:"红石中继器",powered_repeater:"红石中继器",lever:"拉杆",activator_rail:"激活铁轨",chiseled_bookshelf:"雕纹书架",loom:"织布机",grindstone:"砂轮",darkoak_wall_sign:"深色橡木墙牌"})[id] || BLOCK_NAMES_ZH[id] || id.replace(/_/g, " ").slice(0, 30) || "未知方块";
+}
+export function aimText(hit,block){
+ const site=compareSite(hit,block);
+ const wet=hit.wet===true?" §9[含水]":hit.wet===null?" §7[含水未知]":/(_slab|_stairs|trapdoor|_fence|_wall|sea_pickle)$/.test(hit.sourceId)?" §7[无水]":"";
+ const state=site.status==="unknown"?"§7未读取":site.status==="air"?"§7空气 · 未放置":
+   site.status==="other"?"§c"+blockName({sourceId:site.actual,tileIndex:0})+(site.wet?" [含水]":"")+" · 方块不同":
+   site.status==="needsWater"?"§6同种 · 缺水":site.status==="extraWater"?"§6同种 · 多水":
+   site.status==="type"?"§7同种 · 含水未核实":hit.wet?"§a同种 · 已含水":wet?"§a同种 · 无水":"§a同种方块";
+ const axis=hit.woodAxis?({x:"东西 X",y:"竖直 Y",z:"南北 Z"})[hit.woodAxis]:null;
+ const extra=[hit.hint,axis].filter(Boolean).join(" ");
+ return "§b投影 §f"+blockName(hit)+wet+(extra?" §e"+extra:"")+"\n§7现场 "+state;
 }
 // Keep ActionBar exclusively available for FFPP. No combined TPS payloads.
 export function installHud({ world, system, pickProjectedBlock, log }, moves) {
@@ -211,14 +224,18 @@ export function installHud({ world, system, pickProjectedBlock, log }, moves) {
       text="§6移动 §f"+p.x+"  "+p.y+"  "+p.z;
     } else if (pos !== 2) {
       const hit = pickProjectedBlock(player, 32);
-      if (hit) text = "§b投影 §7· §f" + blockName(hit);
+      if(hit){
+        let block;
+        try{if(hit.position)block=player.dimension.getBlock(hit.position)}catch{}
+        text=aimText(hit,block);
+      }
     }
     // Let the previous short title expire. An empty title would erase other announcements.
     if (!text) { last.delete(player.id); return; }
     const value = (pos === 1 ? "LM:R|" : "LM:T|") + text;
     const prev = last.get(player.id);
-    if (prev?.value === value && tick-prev.tick < 8) return;
-    player.onScreenDisplay.setTitle(value, {fadeInDuration:0,stayDuration:11,fadeOutDuration:2});
+    if (prev?.value === value && tick-prev.tick < 4) return;
+    player.onScreenDisplay.setTitle(value, {fadeInDuration:0,stayDuration:6,fadeOutDuration:1});
     last.set(player.id,{value,tick});
   }
   system.runInterval(()=>{
@@ -229,5 +246,5 @@ export function installHud({ world, system, pickProjectedBlock, log }, moves) {
         if (tick-lastError>=200) {log("HUD "+String(err));lastError=tick;}
       }
     }
-  },4);
+  },2);
 }

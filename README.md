@@ -1,12 +1,15 @@
-# MC Projection Toolkit
+# 灵幕投影（LingMu Projection，LM）
+
+> MC Projection Toolkit
 
 Minecraft Bedrock 投影工具链的公开源码快照：包括离线结构转换器 `lm-projection`、其运行时行为/资源脚本，以及 `MC Structure Studio` 的桌面转换核心与前端。
 
 ## 当前重点版本
 
-- LM Projection 1.0.14：来自用户验收的 1.0.9 修复基线，附加运行时列车旋转与幽灵实体碰撞箱缩小。
+- 当前公开源码：**1.0.29 候选工作台源码**，最近正式交付说明为 **1.0.28 坐标微调工作台**。运行时脚本来自1.0.29候选构建的完整源目录，生成的数据catalog、纹理与包体不随仓库分发。
 - 星穹列车 `star_rail_express`：267×31×38，29,306 个非空气方块，125种方块ID，361种调色板状态，2100 geometry，93,180 cuboid。
-- 注意：1.0.14 的旋转仍有“个别节姿态错乱”的已知缺陷；1.0.14 碰撞箱缩小仍待实机回归。不要把该版本描述为完全验收。
+- 1.0.15起重构为实体避让、打印安全、坐标微调、资源识别、投影工程/多模式工作台等；详见 `docs/releases` 与交接文档。
+- 1.0.29是“含水方块与准星”候选源码；1.0.28是最后一次给出的正式工作台说明。未在仓库内附运行所需二进制、模型和纹理。
 
 ## 公开仓库不包含什么
 
@@ -24,12 +27,13 @@ Minecraft Bedrock 投影工具链的公开源码快照：包括离线结构转�
 | 路径 | 内容 |
 |---|---|
 | `lm-projection/src`, `bin`, `test` | Node离线转换器源码、CLI、回归测试（旧通用编译部分） |
-| `lm-projection/runtime/lm` | LM 1.0.14有效运行时脚本、manifest、实体行为定义；不含生成的catalog |
-| `lm-projection/runtime/rp` | 资源包manifest、实体/渲染控制器、HUD UI源码；不含geometry和PNG |
-| `lm-projection/runtime/test-*.cjs` | 修复基线三套模拟测试 |
+| `lm-projection/runtime/lm` | 1.0.29候选完整运行时脚本（含printer/selection/site/resources等）、manifest、实体行为定义；不含生成的catalog |
+| `lm-projection/workbench` | 1.0.29候选投影工作台：离线转换/工程库/打印索引/服务器与HTML界面源码；不含node.exe/DLL、基础库catalog、纹理图集 |
+| `lm-projection/runtime/rp` | 资源包manifest、动画/渲染控制器、HUD UI、语言文本源码；不含geometry/entity映射和PNG |
 | `mc-structure-studio/app` | Python NBT/结构核心、canonical、映射、导出、拼合、pywebview API和离线HTML/CSS/JS前端 |
 | `mc-structure-studio/tests` | Python核心测试 |
-| `docs/DEVELOPMENT_HANDOFF.zh-CN.md` | 完整开发交接文档：架构、版本、坐标系、构建、已知问题、路线图 |
+| `docs/DEVELOPMENT_HANDOFF.zh-CN.md` | 截至1.0.14的开发交接架构；旧，但原理/发行流程有参考价值 |
+| `docs/releases` | 1.0.15～1.0.28修复目录中的脱敏版本说明 |
 | `docs/PUBLIC_RELEASE.md` | 公开发布范围与资产许可说明 |
 
 ## 开发入口

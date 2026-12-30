@@ -57,6 +57,7 @@ export function effectiveOrientation(mirror, rotation) {
   return { bakedMirror: mirror === "x" ? "x" : "none", yaw: 0, key: `${mirror === "x" ? "x" : "none"}_${rotation}` };
 }
 
+const rotatedLayers=new WeakMap();
 export function getOrientation(structure, mirror, rotation) {
   const eff = effectiveOrientation(mirror, rotation);
   const baked = structure.orientations[eff.key];
@@ -71,23 +72,25 @@ export function getOrientation(structure, mirror, rotation) {
     if (r) {
       const base = structure.orientations.none_0;
       const b = base.bounds;
-      const x0 = b.min[0], x1 = b.max[0] + 1, z0 = b.min[2], z1 = b.max[2] + 1;
-      let loX = Infinity, hiX = -Infinity, loZ = Infinity, hiZ = -Infinity;
-      for (const [x, z] of [[x0, z0], [x0, z1], [x1, z0], [x1, z1]]) {
-        const [rx, , rz] = transformCellOffset(x, 0, z, "none", r);
-        loX = Math.min(loX, rx); hiX = Math.max(hiX, rx);
-        loZ = Math.min(loZ, rz); hiZ = Math.max(hiZ, rz);
+      // Rotate inclusive cell coordinates about cell (0,0,0), just like picking and printing.
+      const a=transformCellOffset(...b.min,"none",r), z=transformCellOffset(...b.max,"none",r);
+      const min=a.map((v,i)=>Math.min(v,z[i])),max=a.map((v,i)=>Math.max(v,z[i]));
+      const bounds={min,max,edgeMax:max.map(v=>v+1),size:max.map((v,i)=>v-min[i]+1)};
+      // Cache only the 3 rotated views of the static layers, never duplicate their pieces.
+      let cache=rotatedLayers.get(base);
+      if(!cache){cache=new Map();rotatedLayers.set(base,cache)}
+      if(!cache.has(r)){
+        const axes={y:base.axes.y};
+        for(const srcAxis of ["x","z"]){
+          const source=base.axes[srcAxis];if(!source)continue;
+          const d=transformCellOffset(srcAxis==="x"?1:0,0,srcAxis==="z"?1:0,"none",r);
+          const axis=d[0]?"x":"z",srcFlip=(d[0]||d[2])<0;
+          axes[axis]={...source,srcAxis,srcFlip,layers:srcFlip?source.layers.slice().reverse():source.layers};
+        }
+        cache.set(r,axes);
       }
-      const bounds = {
-        min: [loX, b.min[1], loZ],
-        max: [hiX - 1, b.max[1], hiZ - 1],
-        size: [hiX - loX, b.size[1], hiZ - loZ]
-      };
-      // Bedrock positive entity yaw turns local geometry opposite to the
-      // clockwise top-view offset rotation R(r). Use -r so both actor
-      // distribution and every piece's geometry are rotated by R(r).
       const entityYaw = r;
-      const data = { key: eff.key, mirror: "none", rotation: r, yaw: entityYaw, bounds, axes: base.axes };
+      const data = { key: eff.key, mirror: "none", rotation: r, yaw: entityYaw, bounds, axes: cache.get(r) };
       return { ...eff, yaw: entityYaw, data, runtimeRotation: r };
     }
   }
@@ -143,7 +146,8 @@ export function placementGeometry(p, structure) {
 export function centerPreservingTransform(beforeP, nextP, structure) {
   const before = placementGeometry(beforeP, structure).center;
   const after = placementGeometry(nextP, structure).center;
-  const shift = [0, 1, 2].map((i) => Math.round(before[i] - after[i]));
+  // Quantize centers separately so half-cell parity changes never accumulate on a round trip.
+  const shift = [0, 1, 2].map((i) => Math.floor(before[i]) - Math.floor(after[i]));
   return { ...nextP, x: nextP.x + shift[0], y: nextP.y + shift[1], z: nextP.z + shift[2] };
 }
 
@@ -211,6 +215,7 @@ export function planProjection(p, structure, options = {}) {
   const specs = visibleLayerSpecs(p, count);
   const maxBlocks = Math.max(0, Math.trunc(p.maxBlocks));
   const maxActors = Math.max(0, Math.trunc(options.maxActorsPerProjection ?? 256));
+  if (structure.sections) return planSections(p,structure,options,placement,orientation,specs,count,current,maxBlocks,maxActors);
   if (p.mode === "full" && Array.isArray(structure.overviewPieces)) {
     // Large-model dual representation: FULL keeps the compact section overview
     // (131 actors) while LAYER/RANGE use the per-original-Y slice geometry.
@@ -315,4 +320,78 @@ export function isNearPlayers(placement, p, players, dimensionId, maxActivationR
     } else if (distanceSquared(pl.location, c) <= radius * radius) return true;
   }
   return false;
+}
+// For large imports only. Work in canonical coordinates so all rotations use
+// the same sparse 32-cell grid. One observer close to a section wins over LOD.
+function planSections(p,s,options,placement,orientation,specs,count,current,maxBlocks,maxActors) {
+  const r=orientation.runtimeRotation||0,base=placement.entityLocation;
+  const radius=Math.min(64,p.distance),near=Math.min(radius,24);
+  const found=new Map(),roles=new Map(specs.map(v=>[v.layer,v.role]));
+  const viewers=[];
+  for(const pl of options.players||[]){
+    if(pl.dimension!==p.dimension)continue;
+    const q=rotateRuntimeOffset([pl.location.x-base.x,pl.location.y-base.y,pl.location.z-base.z],(360-r)%360);
+    viewers.push(q);
+    const lo=q.map(v=>Math.max(0,Math.floor((v-radius-1)/32)));
+    const hi=q.map((v,i)=>Math.min(Math.floor((s.size[i]-1)/32),Math.floor((v+radius+1)/32)));
+    for(let x=lo[0];x<=hi[0];x++)for(let y=lo[1];y<=hi[1];y++)for(let z=lo[2];z<=hi[2];z++){
+      const key=x+","+y+","+z,sec=s.sections[key];
+      if(!sec)continue;
+      const dx=Math.max(0,Math.abs(q[0]-x*32-15.5)-16);
+      const dy=Math.max(0,Math.abs(q[1]-y*32-16)-16);
+      const dz=Math.max(0,Math.abs(q[2]-z*32-15.5)-16);
+      const d=dx*dx+dy*dy+dz*dz;
+      if(d<=radius*radius && d<(found.get(sec)??Infinity))found.set(sec,d);
+    }
+  }
+  const candidates=[];
+  for(const [sec,d] of found){
+    if(p.mode==="full"&&d>near*near){
+      candidates.push({geo:sec.far,role:"normal",layer:-1,cost:sec.farCost,d,far:true});
+      continue;
+    }
+    if(d>near*near&&p.mode==="progressive")continue;
+    for(const [geo,layer,cost] of sec.pieces){
+      const role=roles.get(layer);if(!role)continue;
+      const off=s.actorOffsets[geo-s.geometryBase];
+      let dist=Infinity;
+      for(const q of viewers){
+        const a=q[0]-off[0],b=q[1]-off[1],c=q[2]-off[2];
+        dist=Math.min(dist,a*a+b*b+c*c);
+      }
+      candidates.push({geo,role,layer,cost,d:dist,far:false});
+    }
+  }
+  candidates.sort((a,b)=>Number(b.role==="current")-Number(a.role==="current")||Number(a.far)-Number(b.far)||a.d-b.d||a.geo-b.geo);
+  const actors=[],layers=new Map();let budget=maxBlocks;
+  for(const a of candidates){
+    if(actors.length>=Math.min(144,maxActors)||budget<=0)break;
+    if(a.cost>budget)continue;
+    const offset=rotateRuntimeOffset(s.actorOffsets[a.geo-s.geometryBase],r);
+    actors.push({geo:a.geo,tex:s.textureBase+roleStyleIndex(p.style,a.role),offset,role:a.role,layer:a.layer,far:a.far});
+    budget-=a.cost;
+    if(a.layer>=0){
+      const l=layers.get(a.layer)||{layer:a.layer,role:a.role,blocks:0};l.blocks+=a.cost;layers.set(a.layer,l);
+    }
+  }
+  return {placement,orientation:orientation.data,orientationKey:orientation.key,yaw:orientation.yaw,runtimeRotation:r,
+    layerCount:count,current,range:p.range,actors,visibleLayers:[...layers.values()],truncated:actors.length<candidates.length,
+    blockBudgetUsed:maxBlocks-budget,maxBlocks};
+}
+
+export function northEastTop(p,s){
+ const {min,max}=placementGeometry(p,s);
+ return {x:max[0],y:max[1],z:min[2]};
+}
+export function moveCore(p,s,values,relative,limits){
+ if(values.length!==3||!values.every(Number.isSafeInteger))throw Error("BAD_COORDINATE");
+ const core=northEastTop(p,s),next={...p};
+ for(const [i,k] of ["x","y","z"].entries())next[k]=p[k]+(relative?values[i]:values[i]-core[k]);
+ const before=placementGeometry(p,s),after=placementGeometry(next,s);
+ const excess=(b,i,lo,hi)=>Math.max(0,lo-b.min[i])+Math.max(0,b.max[i]-hi);
+ for(let i=0;i<3;i++){
+  const lo=i===1?limits.min:-30000000,hi=i===1?limits.max-1:30000000;
+  if(!Number.isSafeInteger(next["xyz"[i]])||excess(after,i,lo,hi)>excess(before,i,lo,hi)||after.max[i]<lo||after.min[i]>hi)throw Error("BAD_COORDINATE");
+ }
+ return next;
 }
