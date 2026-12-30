@@ -1,0 +1,61 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "LM Projection Runtime",
+    "description": "Server runtime for layer-controlled translucent structure projections",
+    "uuid": "a847b3b0-2f5e-4fa3-9e1a-62d5b3c10001",
+    "version": [
+      1,
+      0,
+      14
+    ],
+    "min_engine_version": [
+      1,
+      26,
+      70
+    ],
+    "pack_optimization_version": "1.0.0"
+  },
+  "modules": [
+    {
+      "type": "data",
+      "description": "Entity definitions",
+      "uuid": "b1d1e100-6e50-4d47-b33b-3eae1a0a0101",
+      "version": [
+        1,
+        0,
+        14
+      ]
+    },
+    {
+      "type": "script",
+      "description": "LM Projection Script API runtime",
+      "uuid": "b1d1e100-6e50-4d47-b33b-3eae1a0a0102",
+      "version": [
+        1,
+        0,
+        14
+      ],
+      "language": "javascript",
+      "entry": "scripts/main.js"
+    }
+  ],
+  "dependencies": [
+    {
+      "uuid": "a847b3b0-2f5e-4fa3-9e1a-62d5b3c10002",
+      "version": [
+        1,
+        0,
+        14
+      ]
+    },
+    {
+      "module_name": "@minecraft/server",
+      "version": "2.12.0"
+    },
+    {
+      "module_name": "@minecraft/server-ui",
+      "version": "2.4.0"
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "format_version": "1.8.0",
+  "animations": {
+    "animation.lm.align": {
+      "loop": true,
+      "bones": {
+        "root": {
+          "position": [
+            0,
+            "query.property('lm:lift') * 16.0",
+            0
+          ]
+        }
+      }
+    }
+  }
+}

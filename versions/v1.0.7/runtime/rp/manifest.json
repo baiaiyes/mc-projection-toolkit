@@ -1,0 +1,32 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "LM Projection Geometry",
+    "description": "Generated transparent geometry and textures for LM Projection",
+    "uuid": "a847b3b0-2f5e-4fa3-9e1a-62d5b3c10002",
+    "version": [
+      1,
+      0,
+      7
+    ],
+    "min_engine_version": [
+      1,
+      26,
+      70
+    ],
+    "pack_optimization_version": "1.0.0"
+  },
+  "modules": [
+    {
+      "type": "resources",
+      "description": "Generated geometry, render controller and textures",
+      "uuid": "b1d1e100-6e50-4d47-b33b-3eae1a0a0201",
+      "version": [
+        1,
+        0,
+        7
+      ]
+    }
+  ],
+  "dependencies": []
+}

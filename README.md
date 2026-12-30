@@ -7,6 +7,7 @@ Minecraft Bedrock 投影工具链的公开源码快照：包括离线结构转�
 ## 当前重点版本
 
 - 当前公开源码：**1.0.29 候选工作台源码**，最近正式交付说明为 **1.0.28 坐标微调工作台**。运行时脚本来自1.0.29候选构建的完整源目录，生成的数据catalog、纹理与包体不随仓库分发。
+- 历史版本源码已按版本归档到 [`versions/`](versions/README.md)：包含 1.0.7、1.0.9、1.0.14～1.0.29 共 18 个版本；1.0.10～1.0.13 本机只有成品 brpak，暂无源码可上传。
 - 星穹列车 `star_rail_express`：267×31×38，29,306 个非空气方块，125种方块ID，361种调色板状态，2100 geometry，93,180 cuboid。
 - 1.0.15起重构为实体避让、打印安全、坐标微调、资源识别、投影工程/多模式工作台等；详见 `docs/releases` 与交接文档。
 - 1.0.29是“含水方块与准星”候选源码；1.0.28是最后一次给出的正式工作台说明。未在仓库内附运行所需二进制、模型和纹理。
@@ -33,7 +34,8 @@ Minecraft Bedrock 投影工具链的公开源码快照：包括离线结构转�
 | `mc-structure-studio/app` | Python NBT/结构核心、canonical、映射、导出、拼合、pywebview API和离线HTML/CSS/JS前端 |
 | `mc-structure-studio/tests` | Python核心测试 |
 | `docs/DEVELOPMENT_HANDOFF.zh-CN.md` | 截至1.0.14的开发交接架构；旧，但原理/发行流程有参考价值 |
-| `docs/releases` | 1.0.15～1.0.28修复目录中的脱敏版本说明 |
+| `docs/releases` | 1.0.7、1.0.9、1.0.10与1.0.15～1.0.28修复目录中的脱敏版本说明 |
+| `versions/` | 按版本归档的源码快照索引，每版含运行时、工作台（1.0.16起）、测试与说明链接；见 [`versions/README.md`](versions/README.md) |
 | `docs/PUBLIC_RELEASE.md` | 公开发布范围与资产许可说明 |
 
 ## 开发入口

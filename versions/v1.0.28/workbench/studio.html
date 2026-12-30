@@ -1,0 +1,124 @@
+<!DOCTYPE html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LM 投影工作台</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f0f4f3;color:#152e33;font:14px/1.6 "Microsoft YaHei UI",sans-serif}header{background:#102f34;color:white}header>div,main{max-width:1160px;margin:auto;padding:0 32px}header>div,.row{display:flex;align-items:center;justify-content:space-between;gap:12px}header>div{height:80px}h1,h2,h3,p{margin:0}h1{font-size:21px;letter-spacing:1px}h2{font-size:19px}h3{font-size:15px}small,p{color:#597373}header small{color:#a4dccc;letter-spacing:2px}main{padding-top:32px;padding-bottom:30px;display:grid;grid-template-columns:minmax(0,1.7fr) minmax(305px,1fr);gap:20px}section{background:white;border:1px solid #dce5e2;border-radius:16px;padding:24px}button,input,select{font:inherit}button{background:#e7f1ed;color:#146651;border:0;border-radius:8px;padding:9px 16px;cursor:pointer;font-weight:600}button:hover{filter:brightness(.96)}button:disabled{opacity:.45;cursor:default}.primary{background:#08765e;color:#fff;padding:13px 20px}button.full{width:100%;margin-top:12px}#drop{border:1.5px dashed #87b6a9;border-radius:12px;text-align:center;background:#f6fbf9;margin:20px 0 10px;padding:28px 10px;cursor:pointer}#drop.over{background:#cdeee1}svg{display:block;margin:0 auto 10px}#drop p{font-size:13px;margin:5px 0}.file{display:grid;grid-template-columns:minmax(0,1fr) 40% 40px;gap:10px;border-bottom:1px solid #edf2f0;align-items:center;padding:10px 0}.file span{overflow-wrap:anywhere}input[type=text],select{width:100%;padding:9px 10px;border-radius:7px;background:white;border:1px solid #cbdad6;color:#183637;min-width:0}label{display:block;margin:18px 0 7px}input[type=checkbox]{accent-color:#08765e}#right{grid-row:span 2}hr{border:0;border-top:1px solid #e6ecea;margin:22px 0}.path{word-break:break-all;font:12px/1.6 Consolas,monospace;color:#486864;background:#f1f5f4;padding:10px;margin:8px 0;border-radius:6px}pre{overflow:auto;white-space:pre-wrap;word-break:break-all;font:13px/1.7 Consolas,"Microsoft YaHei UI",sans-serif;max-height:200px;color:#40595b}#list{max-height:330px;overflow:auto}#badge{color:#08765e;font-weight:bold}.sub{font-size:12px;color:#65807e}#state{font-weight:bold}#state.error{color:#bf4739}@media(max-width:800px){main{display:block;padding:16px}section{margin-bottom:14px}header>div{padding:0 16px}}
+[hidden]{display:none!important}#mode{font-weight:bold;background:#edf8f5;color:#075f51}#check{background:#fff4d9;padding:10px 13px;border-radius:8px;margin:10px 0}#check p{margin:0}#right a{color:#07604f;font-weight:bold;line-height:2}#lib{margin-bottom:14px}#msg{font-size:13px;color:#006352}#result{margin:0 0 6px}
+#workspace a{color:#076451;font-weight:600}#workspace p{margin:7px 0;line-height:1.55}
+.sources,.split{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.sources button{flex:1}.split label{flex:1;min-width:145px}
+#picker{background:#f1f7f4;border-radius:10px;padding:14px}#picker input{display:block;max-width:100%;margin-top:4px;font-size:12px}#picker label{display:block;margin:6px 0}#picker summary{cursor:pointer;color:#24614e}#read{margin-top:10px}
+.model{display:grid;grid-template-columns:minmax(90px,1.2fr) minmax(80px,1fr) 124px 54px;gap:8px;align-items:center;padding:9px 0;border-bottom:1px solid #e2ebe8}
+.model input[type=text]{width:100%;min-width:0;padding:7px;margin:0;font-size:13px}.model button{padding:7px 3px;color:#973d25;background:#fbefeb;font-size:13px}.model small{font-size:12px;line-height:1.6}.model.removed input,.model.removed small{opacity:.4;text-decoration:line-through}.heads{color:#56756b;font-size:12px;padding-bottom:4px}#models{max-height:305px;overflow:auto}
+#feedback{font-size:13px;color:#08705c;overflow-wrap:anywhere}#feedback.error{color:#a03219}.model b{font-weight:500;color:#866229}#workspace.preview{border-left:3px solid #159977;padding-left:12px}
+@media(max-width:580px){.model{grid-template-columns:1fr 1fr}.heads{display:none}.model small{font-size:11px}.model button{width:65px;justify-self:end}}
+</style>
+<header><div><h1>LM　投影工作台</h1><small>BEDROCK　 /　 1.0.28　 ·　 核心坐标微调 · 打印机默认关闭</small></div></header>
+<main><section><div id="workspace">
+<div class="row"><h2 id="heading">当前工程</h2><a id="saveProject" href="project">下载工程</a></div>
+<p id="description" class="sub">选择工程、结构库或 LM 双包，读取后可以预览并编辑。</p>
+<div class="sources"><button id="browse">打开工程 / 结构库</button><button id="pair">读取已有双包</button></div>
+<input type="file" id="projectFile" hidden accept=".lmproject,.json">
+<div id="picker" hidden>
+<p>选择服务器双包 ZIP，或分别选择同一套 LM 行为包和资源包。</p>
+<label>双包 ZIP<input type="file" id="bundle" accept=".zip"></label>
+<div class="split"><label>行为包<input type="file" id="bp" accept=".brpak,.mcpack,.zip"></label>
+<label>资源包<input type="file" id="rp" accept=".brpak,.mcpack,.zip"></label></div>
+<details><summary>选择解压后的包目录</summary><label>行为包目录<input type="file" id="bpdir" webkitdirectory multiple></label><label>资源包目录<input type="file" id="rpdir" webkitdirectory multiple></label></details>
+<button id="read" class="primary">读取并预览</button></div>
+<p id="feedback" role="status"></p>
+<div class="model heads"><span>投影 ID</span><span>显示名称</span><span>尺寸 / 方块数</span><span></span></div>
+<div id="models"></div>
+<div class="sources" id="actions" hidden><button class="primary" id="apply">保存修改</button><button id="cancel">取消</button></div>
+<p class="sub" id="help">直接在下方添加文件即可追加。改名、删除后请完整导出。</p>
+</div><hr><div class="row"><h2>追加结构文件　<span id="badge">0</span></h2><div><button id="add">添加文件</button> <button id="clear">清空</button></div></div>
+<input type="file" id="files" multiple hidden accept=".mcstructure,.litematic,.nbt,.log,.txt">
+<div id="drop" tabindex="0" role="button"><svg viewBox="0 0 48 48" width="43" height="43" fill="none" stroke="#08765e" stroke-width="2.2" stroke-linejoin="round"><path fill="#e1f4ed" d="M5 14 24 4l19 10v20L24 44 5 34z"/><path d="M5 14l19 10 19-10M24 24v20M14 9l19 10M34 9 15 19"/></svg><h3>拖入建筑文件，或点击选择</h3><p>.mcstructure　.litematic　.nbt　BDS 导出日志</p></div>
+<div class="file sub"><span>源文件</span><span>结构 ID，可修改</span><span></span></div><div id="list"></div>
+<p style="margin-top:12px" class="sub">ID 以小写字母开头，可包含数字和下划线。单批最多 64 个文件、160 MB。</p></section>
+<section id="right"><h2>导出模式</h2>
+<select id="mode" aria-label="导出模式"><option value="standard" selected>1　服务器下发双包</option><option value="client">2　玩家自带资源包</option><option value="hot">3　不停服追加投影</option></select>
+<p class="sub" id="explain"></p><div id="lib" class="path"></div>
+<div id="check" hidden><p>在控制台执行 <code>scriptevent lm:cmd version</code></p><label><input type="checkbox" id="confirmed"> <span id="origin"></span></label></div>
+<label for="tex">材质包根目录（可选）</label><input id="tex" type="text" placeholder="留空用内置图案，或填写解压目录">
+<label id="replaceLine"><input type="checkbox" id="replace"> 允许更新库中同名结构</label>
+<button class="primary full" id="build">一键导出服务器双包</button><button class="full" id="rebuild">仅重建已有投影</button>
+<hr><h3 id="result">导出目录</h3><button id="open" class="full">打开导出目录</button><div class="path" id="dest" style="user-select:all;overflow-wrap:anywhere"></div><button id="copy">复制路径</button> <a id="download" href="download" hidden></a>　<a id="player" href="player" hidden>下载玩家资源包</a><p id="msg" role="status" style="overflow-wrap:anywhere"></p>
+<div id="offline"><hr><h3>安装到已停服的服务器</h3><div class="path" id="server"></div><p class="sub">通过 bds-path.txt 设置本机目标。请先备份世界。</p><button class="full" id="install">安装本次导出</button></div><hr><button id="quit" class="full">关闭本地服务</button></section>
+<section><div class="row"><h2>任务日志</h2><span id="state">等待添加文件</span></div><pre id="log">选择文件后即可转换。文件只在本机处理。</pre></section></main>
+<script>
+const $=id=>document.getElementById(id);let names=[],hotOutput=false,items=[],busy=false,last='',pending=false;
+function message(text,err=false){$('feedback').textContent=text;$('feedback').className=err?'error':''}
+function showRows(data){
+ $('heading').textContent=(preview?'待导入工程':'当前工程')+'　'+data.rows.length+' 座';
+ $('workspace').className=preview?'preview':'';
+ $('description').textContent=preview?'预览不会改动当前工程。确认使用后，工作台将切换到这份建筑列表。':'打开已有工程或读取匹配的行为包、资源包。';
+ $('help').textContent=data.rows.some(r=>r.baked)?'已烘焙条目保留原材质。「已补回打印数据」首次请完整导出。「仅预览」需用原结构重建。':'下方添加文件即可追加。改名或删除后请完整导出。';
+ $('models').replaceChildren();drafts=[];
+ for(const r of data.rows){
+ const e=document.createElement('div'),id=document.createElement('input'),name=document.createElement('input'),meta=document.createElement('small'),del=document.createElement('button');
+ const row={old:r.id,id:r.id,title:r.title,remove:false};drafts.push(row);
+ e.className='model';id.type=name.type='text';id.value=r.id;name.value=r.title;id.maxLength=32;name.maxLength=64;id.title='投影 ID · '+r.id;name.title='显示名称';
+ meta.append(r.size.join('×'),document.createElement('br'),r.count.toLocaleString()+' 格 ');if(r.baked){const b=document.createElement('b');b.textContent=r.recovered?'已补回打印数据':r.hasPrintIndex?'已烘焙 · 带打印数据':'已烘焙 · 仅预览';meta.append(b)}
+ const changed=()=>{dirty=true;row.id=id.value.trim();row.title=name.value.trim();buttons()};
+ id.oninput=name.oninput=changed;del.textContent='删除';del.onclick=()=>{row.remove=!row.remove;e.className='model'+(row.remove?' removed':'');del.textContent=row.remove?'撤销':'删除';changed()};
+ e.append(id,name,meta,del);$('models').append(e)
+ }
+}
+async function manage(action,body){
+ if(busy||pending)return;pending=true;buttons();message(action==='inspect'?'正在读取并检查文件…':'正在处理…');
+ try{
+ const res=await fetch(action,{method:'POST',headers:{'X-LM':'1'},body});const data=await res.json();
+ if(!res.ok)throw Error(data.error||'读取失败，检查包格式及大小');
+ if(action==='inspect'){preview=data;dirty=false;showRows(data);$('picker').hidden=true;message('读取成功。请核对列表并点击「使用此工程并备份当前库」。')}
+ else{preview=null;dirty=false;signature='';if(data.library)lib=data.library;showRows(lib);message(action==='apply'?'已保存。上一个工程保存在「导出 / 工程备份」。现在可以追加文件或重建。':'已取消，原工程未改变。');await statusNow()}
+ }catch(e){message(e.message,true)}finally{pending=false;buttons()}
+}
+$('browse').onclick=()=>{if(!dirty&&!preview)$('projectFile').click();else message('请先保存修改或取消预览。',true)};
+$('projectFile').onchange=e=>{const file=e.target.files[0];if(file){const f=new FormData();f.append('project',file);manage('inspect',f)}e.target.value=''};
+$('pair').onclick=()=>{if(dirty||preview)return message('请先保存修改或取消预览。',true);$('picker').hidden=!$('picker').hidden};
+$('bundle').onchange=()=>{if($('bundle').files.length)for(const id of ['bp','rp','bpdir','rpdir'])$(id).value=''};
+for(const id of ['bp','rp','bpdir','rpdir'])$(id).onchange=()=>{$('bundle').value='';$(id.endsWith('dir')?id.slice(0,-3):id+'dir').value=''};
+$('read').onclick=()=>{
+ const f=new FormData();for(const id of ['bundle','bp','rp'])for(const file of $(id).files)f.append('pack',file);
+ for(const id of ['bpdir','rpdir'])for(const file of $(id).files){
+ const rel=file.webkitRelativePath;if(!/(manifest[.]json|generated_catalog[.]js|lm_project_index[.]json|lm_ghost[.]entity[.]json|[.]geometry[.]json|[.]png|[.]brpak)$/i.test(rel))continue;
+ if(file.name.endsWith('.brpak'))f.append('pack',file);else{f.append('entry',file,file.name);f.append('rel',id+'/'+rel)}
+ }
+ if(!f.has('entry')&&!f.has('pack'))return message('还没有选择工程或双包文件。',true);
+ manage('inspect',f)
+};
+$('cancel').onclick=()=>manage('cancel','1');
+$('apply').onclick=()=>{
+ if((preview||drafts.some(x=>x.remove||x.id!==x.old))&&!confirm('将按列表保存本地工程，原库会自动备份。改名或删除会影响旧投影实例，是否继续？'))return;
+ manage('apply',JSON.stringify({key:preview?.key,changes:drafts,revision:lib.revision,identity:lib.id}))
+};
+function draw(){ $('badge').textContent=items.length;$('list').replaceChildren();items.forEach((a,i)=>{let row=document.createElement('div'),title=document.createElement('span'),edit=document.createElement('input'),del=document.createElement('button');row.className='file';title.textContent=a.f.name;edit.type='text';edit.maxLength=32;edit.value=a.id;edit.oninput=()=>a.id=edit.value;del.textContent='×';del.onclick=()=>{items.splice(i,1);draw()};row.append(title,edit,del);$('list').append(row)});buttons()}
+let lib={},output={},preview=null,drafts=[],dirty=false,signature='';const modes={standard:'服务器下发双包',client:'玩家自带资源包',hot:'不停服追加投影'};
+function buttons(){
+ const mode=$('mode').value,hot=mode==='hot',ready=['client','hot'].includes(lib.mode);
+ for(const b of document.querySelectorAll('button,input,select'))b.disabled=busy||pending;
+ $('check').hidden=!hot;$('replaceLine').hidden=hot;$('rebuild').hidden=hot;$('offline').hidden=hot;
+ $('origin').textContent=ready?'已核对 client · r'+lib.revision+' / '+lib.id:'请先用模式 2 导出并安装展开行为包';
+ $('confirmed').disabled=busy||pending||!ready;
+ $('explain').textContent={standard:'停服安装两个 brpak。玩家进服下载资源。',client:'停服安装展开行为包，玩家自行启用配套 mcpack。安装后可用模式 3。',hot:'安全打印机需要先完整安装 1.0.26 模式 2。只追加新 ID，覆盖一个脚本后执行 reload，玩家更新资源并重进。'}[mode];
+ $('build').textContent={standard:'一键导出服务器双包',client:'导出展开行为包和玩家资源',hot:'一键导出热更新'}[mode];
+ const editing=dirty||!!preview;
+ $('rebuild').disabled=editing||busy||pending;
+ $('saveProject').hidden=editing||busy||pending;
+ $('actions').hidden=!editing;
+ $('apply').textContent=preview?'使用此工程并备份当前库':'保存修改并备份';
+ $('build').disabled=editing||busy||pending||!items.length||(hot&&(!ready||!$('confirmed').checked));
+ $('install').disabled=editing||busy||pending||!last||hot||mode!==output.mode;
+ $('result').textContent=output.mode?'最近导出 · '+modes[output.mode]+' · r'+output.version:'导出目录';
+ $('download').hidden=busy||!output.zip;$('player').hidden=busy||!output.player;
+ $('download').textContent={standard:'下载双包 ZIP',client:'下载行为包 ZIP',hot:'下载脚本 ZIP'}[output.mode]||'';
+}
+$('mode').onchange=()=>{$('confirmed').checked=false;$('replace').checked=false;$('msg').textContent='';buttons()};$('confirmed').onchange=buttons;
+function add(fs){if(busy||pending)return;for(const f of fs){let id=f.name.replace(/\.[^.]+$/,'').toLowerCase().replace(/[^a-z0-9_]/g,'_').slice(0,26);if(!/^[a-z]/.test(id))id='build_'+(items.length+1);let base=id,n=2;while(names.includes(id)||items.some(x=>x.id===id))id=base+'_'+n++;items.push({f,id})}draw()}
+$('add').onclick=$('drop').onclick=()=>$('files').click();$('drop').onkeydown=e=>{if(e.key==='Enter')$('files').click()};$('files').onchange=e=>{add(e.target.files);e.target.value=''};$('clear').onclick=()=>{items=[];draw()};
+document.ondragover=e=>{e.preventDefault();$('drop').className='over'};document.ondragleave=()=>$('drop').className='';document.ondrop=e=>{e.preventDefault();$('drop').className='';add(e.dataTransfer.files)};
+async function statusNow(){const s=await(await fetch('status')).json();busy=s.phase==='running';last=s.last;$('dest').textContent=s.folder;if(lib.id!==s.library.id||lib.revision!==s.library.revision)$('confirmed').checked=false;lib=s.library;output=s.result;const sig=JSON.stringify(lib.rows);if(!preview&&!dirty&&sig!==signature){signature=sig;showRows(lib)}names=s.library.names;$('lib').textContent='本地库 r'+s.library.revision+' / '+(s.library.id||'待完整导出')+' · '+names.length+' 座';$('server').textContent=s.bds;$('state').textContent=({idle:items.length?'等待转换':'等待添加文件',running:'处理中…',error:'未完成',ok:'已完成'})[s.phase];$('state').className=s.phase;if(s.lines&&s.lines!==$('log').textContent){$('log').textContent=s.lines;$('log').scrollTop=$('log').scrollHeight}buttons()}
+async function send(route,body='1'){pending=true;buttons();try{const res=await fetch(route,{method:'POST',body,headers:{'X-LM':'1'}});if(!res.ok){$('msg').textContent='本次未生成文件。最近导出仍为上次结果。';alert(await res.text())}else if(route==='convert'){items=[];draw();$('msg').textContent='导出完成。请核对最近导出的模式和版本，按目录中的安装说明操作。'}if(route==='quit'){clearInterval(timer);document.body.textContent='本地服务已关闭，可以关闭这个窗口。';return}await statusNow()}catch(e){$('state').textContent='连接已断开'}finally{pending=false;buttons()}}
+$('rebuild').onclick=()=>{if(items.length)return alert('请先清空文件队列，或使用一键导出添加新文件');const f=new FormData();f.append('mode',$('mode').value);f.append('rebuild','1');f.append('textures',$('tex').value);send('convert',f)};
+$('replace').onchange=buttons;$('build').onclick=()=>submit($('mode').value==='hot');function submit(hot){const f=new FormData(),ids=new Set(hot?names:[]);f.append('mode',$('mode').value);if(hot&&$('confirmed').checked)f.append('from',lib.revision+'/'+lib.id);for(const a of items){if(!/^[a-z][a-z0-9_]{0,31}$/.test(a.id)||ids.has(a.id))return alert('请检查重复或无效的 ID');ids.add(a.id);f.append('file',a.f);f.append('id',a.id)}f.append('replace',$('replace').checked?'1':'0');f.append('textures',$('tex').value);send('convert',f)};
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('dest').textContent);$('msg').textContent='路径已复制'}catch{const r=document.createRange();r.selectNodeContents($('dest'));getSelection().removeAllRanges();getSelection().addRange(r);$('msg').textContent='已选中，请按 Ctrl+C 复制'}};
+$('open').onclick=async()=>{pending=true;buttons();$('msg').textContent='正在打开…';try{const r=await fetch('open',{method:'POST',body:'1',headers:{'X-LM':'1'}});$('msg').textContent=await r.text()}catch{$('msg').textContent='工作台服务已断开，请复制上方路径'}finally{pending=false;buttons()}};$('install').onclick=()=>{if(confirm('确认已停服并备份世界？将安装 '+modes[output.mode]+' 到 '+$('server').textContent+'，更新 LM 包与清单。'))send($('mode').value)};$('quit').onclick=()=>send('quit');draw();statusNow();const timer=setInterval(()=>statusNow().catch(()=>clearInterval(timer)),900);
+</script></html>

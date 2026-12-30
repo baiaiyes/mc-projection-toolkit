@@ -1,0 +1,31 @@
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import {extract} from './tool/extract.mjs';
+import {parseStructure} from './tool/src/structures.mjs';
+const src=fs.readFileSync('lm/scripts/selection.js','utf8').replace(/^import[^;]+;/,'').replace('export function selectBox','function selectBox');
+let pin=0,acquisitions=0,volume=0,blocks=0,cancel=false,fail=false;
+const locations=new Set(),log=[],msgs=[];
+const BlockVolume=class {constructor(a,b){this.a=a;this.b=b;}};
+const system={currentTick:0,runTimeout(cb){this.currentTick++;if(cancel&&pin)ops.cancel();queueMicrotask(cb)}};
+const manager={hasCapacity(){return true},async createTickingArea(k,{from,to}){assert.equal(pin,0);assert(Math.floor(to.x/16)-Math.floor(from.x/16)<2);assert(Math.floor(to.z/16)-Math.floor(from.z/16)<2);pin++;acquisitions++},removeTickingArea(){assert.equal(pin,1);pin--}};
+const dim={id:'minecraft:overworld',heightRange:{min:-64,max:320},getBlocks({a,b}){
+ assert.equal(pin,1);if(fail)throw Error('injected');
+ let n=(b.x-a.x+1)*(b.y-a.y+1)*(b.z-a.z+1);assert(n>0&&n<=4096);volume+=n;
+ const key=[a.x,a.y,a.z].join();assert(!locations.has(key));locations.add(key);
+ return {getBlockLocationIterator(){return [a,b].filter(pt=>pt.y===319||pt.y===-64)}};
+},getBlock(){blocks++;return {isAir:false,permutation:{type:{id:'minecraft:stone'},getAllStates:()=>({})}}}};
+const world={tickingAreaManager:manager,getDimension:()=>dim,afterEvents:{playerLeave:{subscribe(){}}}};
+const ops=new Function('world','system','BlockVolume','console',src+';return {selectBox,bounds,isBusy:()=>!!busy,cancel:()=>{busy.cancel=true}}')(world,system,BlockVolume,{warn:m=>log.push(m)});
+const act=(a,args=[])=>ops.selectBox({id:'console',isConsole:true},a,args,m=>msgs.push(m));
+async function finish(){while(ops.isBusy())await new Promise(setImmediate);assert.equal(pin,0)}
+assert.throws(()=>ops.bounds({a:[0,0,0],b:[512,0,0]}));
+assert.throws(()=>ops.bounds({a:[0,0,0],b:[0,384,0]}));
+act('pos1',[254,319,250]);act('pos2',[-257,-64,-261]);act('export',['edges']);await finish();
+assert.equal(volume,512*384*512);assert.equal(acquisitions,17*17);assert.equal(locations.size,33*33*24);
+assert.equal(blocks,2178);
+const item=extract(Buffer.from(log.join('\n')));
+assert.deepEqual(item.size,[512,384,512]);assert.equal(item.count,blocks);
+console.log('PASS 100663296 positions',locations.size,'slices',acquisitions,'pinned windows',blocks,'edge markers');
+cancel=true;locations.clear();act('export',['cancelled']);await finish();assert(msgs.at(-1).includes('取消'));
+fail=true;cancel=false;act('export',['failed']);await finish();assert(msgs.at(-1).includes('injected'));
+console.log('PASS cancellation and injected read failure release all pins');
